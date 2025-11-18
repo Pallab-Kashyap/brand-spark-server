@@ -1,0 +1,422 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+//* USER
+model User {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  email     String   @unique @db.VarChar(255)
+  avatarUrl String?  @map("avatar_url") @db.VarChar(500)
+  refreshToken String? @map("refresh_token") @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  organizationMembers OrganizationMember[]
+  createdImages       Image[]              @relation("CreatedImages")
+  sentInvites         OrganizationInvite[] @relation("InviteSender")
+  receivedInvites     OrganizationInvite[] @relation("InviteReceiver")
+
+  @@map("user")
+}
+
+//*------
+
+//* ORGANIZATION
+model Organization {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(255)
+  isDeleted Boolean @default(false) @map("is_deleted")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  members               OrganizationMember[]
+  invites               OrganizationInvite[]
+  subscription          OrganizationSubscription?
+  images                Image[]
+  imageGenerationUsage  ImageGenerationUsage[]
+  imageGenerationQueue  ImageGenerationQueue[]
+
+  @@map("organization")
+}
+
+model OrganizationMember {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  role           MemberRole
+  joinedAt       DateTime @default(now()) @map("joined_at")
+
+  // Relations
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  permissions  MemberPermission?
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+  @@index([userId])
+  @@map("organization_member")
+}
+
+enum MemberRole {
+  owner
+  admin
+  member
+
+  @@map("member_role")
+}
+
+model OrganizationInvite {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  email          String        @db.VarChar(255)
+  role           MemberRole    @default(member)
+  invitedBy      String        @map("invited_by") @db.Uuid
+  invitedUserId  String?       @map("invited_user_id") @db.Uuid
+  status         InviteStatus  @default(pending)
+  token          String        @unique @db.VarChar(255)
+  expiresAt      DateTime      @map("expires_at")
+  acceptedAt     DateTime?     @map("accepted_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inviter      User         @relation("InviteSender", fields: [invitedBy], references: [id])
+  invitedUser  User?        @relation("InviteReceiver", fields: [invitedUserId], references: [id])
+
+  @@index([organizationId])
+  @@index([email])
+  @@index([status])
+  @@index([token])
+  @@map("organization_invite")
+}
+
+enum InviteStatus {
+  pending
+  sent
+  accepted
+  declined
+  expired
+  canceled
+  failed
+
+  @@map("invite_status")
+}
+
+model MemberPermission {
+  id                  String   @id @default(uuid()) @db.Uuid
+  memberId            String   @unique @map("member_id") @db.Uuid
+  permissions   Json?    @map("permissions")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  member OrganizationMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId])
+  @@map("member_permission")
+}
+
+//*-------
+
+
+//* Pricing Plans
+enum PlanType {
+  free
+  basic
+  pro
+  enterprise
+
+  @@map("plan_type")
+}
+
+model Plan {
+  id                      String  @id @default(uuid()) @db.Uuid
+  displayName             String  @map("display_name") @db.VarChar(100)
+  name                    PlanType @unique
+  planVersion             String  @default("v1") @map("plan_version") @db.VarChar(20)
+
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  subscriptions     OrganizationSubscription[]
+  planEntitlements  PlanEntitlement[]
+
+  @@map("plans")
+}
+
+enum FeatureType {
+  email
+  text_generation
+  image_generation
+  video_generation
+  instagram
+  api_access
+  priority_support
+  custom_branding
+
+  @@map("feature_type")
+}
+
+model FeatureDefinition {
+  id          String      @id @default(uuid()) @db.Uuid
+  displayName String      @map("display_name") @db.VarChar(100)
+  type        FeatureType @unique
+  metadata    Json?
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  // Relations
+  planEntitlements   PlanEntitlement[]
+  subscriptionUsages SubscriptionUsage[]
+
+  @@map("feature_definition")
+}
+
+model PlanEntitlement {
+  id        String @id @default(uuid()) @db.Uuid
+  planId    String @map("plan_id") @db.Uuid
+  featureId String @map("feature_id") @db.Uuid
+
+  // The "value" or quantity of that feature for that plan
+  valueJson Json   @map("value_json")
+
+  plan      Plan              @relation(fields: [planId], references: [id], onDelete: Cascade)
+  feature   FeatureDefination @relation(fields: [featureId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, featureId])
+  @@index([planId])
+  @@index([featureId])
+  @@map("plan_entitlement")
+}
+
+//*-------
+
+//* ORGANIZATION SUBSCRIPTIONS
+model OrganizationSubscription {
+  id                   String             @id @default(uuid()) @db.Uuid
+  organizationId       String             @unique @map("organization_id") @db.Uuid
+  planId               String             @map("plan_id") @db.Uuid
+  subscriptionStatus   SubscriptionStatus @map("subscription_status")
+  billingCycle         BillingCycle       @map("billing_cycle")
+  subscriptionExpireAt DateTime?          @map("subscription_expire_at")
+  currentPeriodStart   DateTime           @map("current_period_start")
+  currentPeriodEnd     DateTime           @map("current_period_end")
+  cancelAtPeriodEnd    Boolean            @default(false) @map("cancel_at_period_end")
+
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan         Plan         @relation(fields: [planId], references: [id])
+
+  @@index([organizationId])
+  @@index([planId])
+  @@map("organization_subscription")
+}
+
+enum SubscriptionStatus {
+  active
+  past_due
+  canceled
+  trialing
+  incomplete
+
+  @@map("subscription_status")
+}
+
+enum BillingCycle {
+  monthly
+  annual
+
+  @@map("billing_cycle")
+}
+
+model SubscriptionItem {
+  id             String    @id @default(uuid()) @db.Uuid
+  subscriptionId String    @map("subscription_id") @db.Uuid
+  featureId      String    @map("feature_id") @db.Uuid
+  priceCents     Int       @map("price_cents")          // integer cents
+  quantity       Int?                                        // optional, for addons
+  startsAt       DateTime  @map("starts_at")
+  endsAt         DateTime? @map("ends_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  subscription   OrganizationSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  feature        FeatureDefinition        @relation(fields: [featureId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId])
+  @@index([featureId])
+  @@map("subscription_item")
+}
+
+//* Usage tracking
+model SubscriptionUsage {
+  id                 String   @id @default(uuid()) @db.Uuid
+  subscriptionId     String   @map("subscription_id") @db.Uuid
+  featureId          String   @map("feature_id") @db.Uuid
+  usedUnits          Int      @default(0) @map("used_units")
+  currentPeriodStart DateTime @map("current_period_start")
+  currentPeriodEnd   DateTime @map("current_period_end")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  subscription OrganizationSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  feature      FeatureDefinition        @relation(fields: [featureId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId])
+  @@index([featureId])
+  @@index([subscriptionId, currentPeriodStart])
+  @@map("subscription_usage")
+}
+
+// // Image Generation specific tables
+// model Image {
+//   id             String      @id @default(uuid()) @db.Uuid
+//   organizationId String      @map("organization_id") @db.Uuid
+//   createdBy      String      @map("created_by") @db.Uuid
+//   prompt         String      @db.Text
+//   negativePrompt String?     @map("negative_prompt") @db.Text
+//   model          String      @db.VarChar(100)
+//   width          Int
+//   height         Int
+//   status         ImageStatus
+//   imageUrl       String?     @map("image_url") @db.VarChar(500)
+//   thumbnailUrl   String?     @map("thumbnail_url") @db.VarChar(500)
+//   seed           BigInt?
+//   cfgScale       Float?      @map("cfg_scale") @db.Real
+//   steps          Int?
+//   sampler        String?     @db.VarChar(50)
+//   stylePreset    String?     @map("style_preset") @db.VarChar(100)
+//   isPublic       Boolean     @default(false) @map("is_public")
+//   isUpscaled     Boolean     @default(false) @map("is_upscaled")
+//   parentImageId  String?     @map("parent_image_id") @db.Uuid
+//   errorMessage   String?     @map("error_message") @db.Text
+//   processingTime Int?        @map("processing_time")
+//   creditsUsed    Int         @default(1) @map("credits_used")
+//   metadata       Json?
+//   createdAt      DateTime    @default(now()) @map("created_at")
+//   updatedAt      DateTime    @updatedAt @map("updated_at")
+
+//   // Relations
+//   organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+//   creator          User             @relation("CreatedImages", fields: [createdBy], references: [id])
+//   parentImage      Image?           @relation("ImageUpscale", fields: [parentImageId], references: [id], onDelete: SetNull)
+//   upscaledVersions Image[]          @relation("ImageUpscale")
+//   variations       ImageVariation[]
+//   favorites        ImageFavorite[]
+
+//   @@index([organizationId, createdAt(sort: Desc)])
+//   @@index([createdBy])
+//   @@index([status])
+//   @@index([parentImageId])
+//   @@map("image")
+// }
+
+// enum ImageStatus {
+//   pending
+//   processing
+//   completed
+//   failed
+
+//   @@map("image_status")
+// }
+
+// // Image variations (when user generates multiple from same prompt)
+// model ImageVariation {
+//   id             String   @id @default(uuid()) @db.Uuid
+//   imageId        String   @map("image_id") @db.Uuid
+//   variationIndex Int      @map("variation_index") // 1, 2, 3, 4
+//   imageUrl       String   @map("image_url") @db.VarChar(500)
+//   thumbnailUrl   String?  @map("thumbnail_url") @db.VarChar(500)
+//   seed           BigInt?
+//   isSelected     Boolean  @default(false) @map("is_selected") // User's favorite from batch
+//   createdAt      DateTime @default(now()) @map("created_at")
+
+//   // Relations
+//   image Image @relation(fields: [imageId], references: [id], onDelete: Cascade)
+
+//   @@index([imageId])
+//   @@map("image_variation")
+// }
+
+// // User favorites/bookmarks
+// model ImageFavorite {
+//   id        String   @id @default(uuid()) @db.Uuid
+//   imageId   String   @map("image_id") @db.Uuid
+//   userId    String   @map("user_id") @db.Uuid
+//   createdAt DateTime @default(now()) @map("created_at")
+
+//   // Relations
+//   image Image @relation(fields: [imageId], references: [id], onDelete: Cascade)
+
+//   @@unique([imageId, userId])
+//   @@index([userId])
+//   @@map("image_favorite")
+// }
+
+// // Detailed usage logs for analytics
+// model ImageGenerationUsage {
+//   id             String   @id @default(uuid()) @db.Uuid
+//   organizationId String   @map("organization_id") @db.Uuid
+//   userId         String   @map("user_id") @db.Uuid
+//   imageId        String?  @map("image_id") @db.Uuid
+//   model          String   @db.VarChar(100)
+//   resolution     String   @db.VarChar(50)
+//   creditsUsed    Int      @map("credits_used")
+//   status         String   @db.VarChar(50)
+//   processingTime Int?     @map("processing_time")
+//   createdAt      DateTime @default(now()) @map("created_at")
+
+//   // Relations
+//   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+//   @@index([organizationId, createdAt(sort: Desc)])
+//   @@index([userId])
+//   @@map("image_generation_usage")
+// }
+
+// // Image generation queue (optional but recommended for scaling)
+// model ImageGenerationQueue {
+//   id             String    @id @default(uuid()) @db.Uuid
+//   organizationId String    @map("organization_id") @db.Uuid
+//   userId         String    @map("user_id") @db.Uuid
+//   imageId        String    @map("image_id") @db.Uuid
+//   priority       Int       @default(0)
+//   attempts       Int       @default(0)
+//   maxAttempts    Int       @default(3) @map("max_attempts")
+//   status         String    @db.VarChar(50)
+//   errorMessage   String?   @map("error_message") @db.Text
+//   queuedAt       DateTime  @default(now()) @map("queued_at")
+//   startedAt      DateTime? @map("started_at")
+//   completedAt    DateTime? @map("completed_at")
+
+//   // Relations
+//   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+//   @@index([status, priority(sort: Desc), queuedAt])
+//   @@index([organizationId])
+//   @@map("image_generation_queue")
+// }
+
